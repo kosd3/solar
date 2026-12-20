@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>자전축 기울기 변화(23.5° → 0°) 천구 시뮬레이션</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #060913;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    h1 {
+      font-size: 1.25rem;
+      margin-bottom: 6px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .subtitle {
+      font-size: 0.85rem;
+      color: #8b949e;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 900px;
+      aspect-ratio: 16 / 9;
+      background: radial-gradient(circle at 50% 100%, #101935 0%, #050811 70%);
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .controls {
+      width: 100%;
+      max-width: 900px;
+      margin-top: 14px;
+      background: #0d1323;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .slider-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 240px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: #60a5fa;
+      cursor: pointer;
+    }
+    .value-badge {
+      font-variant-numeric: tabular-nums;
+      background: #1e293b;
+      color: #93c5fd;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      min-width: 58px;
+      text-align: center;
+    }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      background: #1d4ed8;
+      color: #fff;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button:hover { background: #2563eb; }
+    button.secondary {
+      background: #1f2937;
+      color: #e5e7eb;
+    }
+    button.secondary:hover { background: #374151; }
+    button.active {
+      background: #0f766e;
+    }
+    .legend {
+      width: 100%;
+      max-width: 900px;
+      margin-top: 10px;
+      font-size: 0.8rem;
+      color: #9ca3af;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      justify-content: center;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <h1>자전축 기울기 변화 (23.5° → 0.0°) 천구 시뮬레이션</h1>
+  <p class="subtitle">이스라엘(북위 31.8°) 기준 · 북쪽 하늘을 바라볼 때 천구 전체가 하나의 돔처럼 미끄러지는 시각적 착시</p>
+
+  <div class="canvas-wrap">
+    <canvas id="skyCanvas"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="slider-group">
+      <label for="tiltSlider">자전축 기울기:</label>
+      <input type="range" id="tiltSlider" min="0" max="23.5" step="0.1" value="23.5" />
+      <span class="value-badge" id="tiltValue">23.5°</span>
+    </div>
+    <div class="btn-group">
+      <button id="playShiftBtn">23.5° → 0° 급격한 변화 재생</button>
+      <button id="resetBtn" class="secondary">초기화</button>
+      <button id="trailBtn" class="secondary active">별 궤적 ON</button>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><span class="dot" style="background:#fde047;"></span>북극성(천구의 북극 기준)</span>
+    <span><span class="dot" style="background:#ffffff;"></span>일반 항성 (우주 공간 고정)</span>
+    <span><span class="dot" style="background:#38bdf8;"></span>천구 회전 궤적</span>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('skyCanvas');
+    const ctx = canvas.getContext('2d');
+    const tiltSlider = document.getElementById('tiltSlider');
+    const tiltValue = document.getElementById('tiltValue');
+    const playShiftBtn = document.getElementById('playShiftBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const trailBtn = document.getElementById('trailBtn');
+
+    let showTrails = true;
+    let tiltDeg = 23.5;
+    let siderealAngle = 0; // 천구 자전 각도
+    let isShifting = false;
+    let shiftStartTime = 0;
+    const shiftDuration = 4000; // 4초 동안 23.5 -> 0
+
+    // 이스라엘 위도 (북위 31.8°)
+    const LAT_DEG = 31.8;
+
+    // 항성 생성 (구면 좌표: ra, dec)
+    const stars = [];
+    const STAR_COUNT = 550;
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const ra = Math.random() * Math.PI * 2;
+      const u = Math.random() * 2 - 1;
+      const dec = Math.asin(u);
+      const size = Math.random() < 0.08 ? 2.2 : Math.random() * 1.3 + 0.5;
+      const brightness = Math.random() * 0.65 + 0.35;
+      const hue = Math.random() < 0.15 ? '#bfdbfe' : Math.random() < 0.1 ? '#fef08a' : '#ffffff';
+      stars.push({ ra, dec, size, brightness, color: hue, trail: [] });
+    }
+
+    // 북극성 (현재 천구의 북극 근처)
+    const polaris = { ra: 0, dec: (89.2 * Math.PI) / 180, size: 3.4, color: '#fde047', trail: [] };
+
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      clearTrails();
+    }
+
+    function clearTrails() {
+      for (const s of stars) s.trail = [];
+      polaris.trail = [];
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    tiltSlider.addEventListener('input', (e) => {
+      isShifting = false;
+      tiltDeg = parseFloat(e.target.value);
+      tiltValue.textContent = tiltDeg.toFixed(1) + '°';
+    });
+
+    playShiftBtn.addEventListener('click', () => {
+      tiltDeg = 23.5;
+      tiltSlider.value = 23.5;
+      tiltValue.textContent = '23.5°';
+      clearTrails();
+      isShifting = true;
+      shiftStartTime = performance.now();
+    });
+
+    resetBtn.addEventListener('click', () => {
+      isShifting = false;
+      tiltDeg = 23.5;
+      tiltSlider.value = 23.5;
+      tiltValue.textContent = '23.5°';
+      clearTrails();
+    });
+
+    trailBtn.addEventListener('click', () => {
+      showTrails = !showTrails;
+      trailBtn.textContent = showTrails ? '별 궤적 ON' : '별 궤적 OFF';
+      trailBtn.classList.toggle('active', showTrails);
+      if (!showTrails) clearTrails();
+    });
+
+    // 천구 좌표를 관찰자(북쪽 지평선 정면) 화면 좌표로 투영
+    function projectStar(star, angle, currentTiltDeg, w, h) {
+      const latRad = (LAT_DEG * Math.PI) / 180;
+      const shiftRad = ((23.5 - currentTiltDeg) * Math.PI) / 180;
+
+      // 1. 천구 자전 (적경 회전)
+      const hAngle = star.ra + angle;
+      let x = Math.cos(star.dec) * Math.cos(hAngle);
+      let y = Math.cos(star.dec) * Math.sin(hAngle);
+      let z = Math.sin(star.dec);
+
+      // 2. 위도 31.8° 기준 천구 기울기 (북쪽 지평선 기준 Z축을 북쪽으로 31.8° 들기)
+      const cosLat = Math.cos(latRad);
+      const sinLat = Math.sin(latRad);
+      let y1 = y * cosLat - z * sinLat;
+      let z1 = y * sinLat + z * cosLat;
+      let x1 = x;
+
+      // 3. 지축 변화(23.5° -> 0°)에 따른 천구 전체의 앞쪽 쏠림 회전
+      const cosShift = Math.cos(shiftRad);
+      const sinShift = Math.sin(shiftRad);
+      let y2 = y1 * cosShift - z1 * sinShift;
+      let z2 = y1 * sinShift + z1 * cosShift;
+      let x2 = x1;
+
+      // 북쪽 정면(z2 > 0)만 화면에 표시
+      if (z2 <= 0.05) return null;
+
+      // 평사 투영 (원근감 있는 넓은 화각)
+      const scale = Math.min(w, h) * 0.72;
+      const horizonY = h * 0.84;
+      const sx = w * 0.5 + (x2 / (z2 + 0.65)) * scale;
+      const sy = horizonY - (y2 / (z2 + 0.65)) * scale;
+
+      return { x: sx, y: sy, depth: z2 };
+    }
+
+    function drawHorizon(w, h) {
+      const horizonY = h * 0.84;
+
+      // 어두운 지형 실루엣
+      ctx.fillStyle = '#070b14';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(0, horizonY + 8);
+      ctx.lineTo(w * 0.14, horizonY - 10);
+      ctx.lineTo(w * 0.28, horizonY + 4);
+      ctx.lineTo(w * 0.45, horizonY - 4);
+      ctx.lineTo(w * 0.63, horizonY + 6);
+      ctx.lineTo(w * 0.82, horizonY - 12);
+      ctx.lineTo(w, horizonY + 5);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // 지평선 경계선
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 2);
+      ctx.lineTo(w, horizonY + 2);
+      ctx.stroke();
+
+      // 방위 표기
+      ctx.fillStyle = '#64748b';
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('N (북쪽 지평선)', w * 0.5, h - 10);
+    }
+
+    function animate(now) {
+      const w = canvas.getBoundingClientRect().width;
+      const h = canvas.getBoundingClientRect().height;
+
+      // 배경 클리어
+      ctx.clearRect(0, 0, w, h);
+
+      // 급격한 변화 애니메이션 처리
+      if (isShifting) {
+        const elapsed = now - shiftStartTime;
+        const t = Math.min(elapsed / shiftDuration, 1);
+        // 부드러운 가속-감속 곡선 (easeInOutCubic)
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        tiltDeg = 23.5 * (1 - eased);
+        tiltSlider.value = tiltDeg.toFixed(1);
+        tiltValue.textContent = tiltDeg.toFixed(1) + '°';
+        if (t >= 1) isShifting = false;
+      }
+
+      // 일정한 속도로 천구 자전
+      siderealAngle += 0.006;
+
+      // 일반 항성 및 궤적 그리기
+      for (const s of stars) {
+        const p = projectStar(s, siderealAngle, tiltDeg, w, h);
+        if (p && p.y < h * 0.88) {
+          if (showTrails) {
+            s.trail.push({ x: p.x, y: p.y });
+            if (s.trail.length > 36) s.trail.shift();
+
+            if (s.trail.length > 1) {
+              ctx.beginPath();
+              ctx.moveTo(s.trail[0].x, s.trail[0].y);
+              for (let i = 1; i < s.trail.length; i++) {
+                ctx.lineTo(s.trail[i].x, s.trail[i].y);
+              }
+              ctx.strokeStyle = `rgba(56, 189, 248, ${s.brightness * 0.28})`;
+              ctx.lineWidth = s.size * 0.7;
+              ctx.stroke();
+            }
+          }
+          ctx.fillStyle = s.color;
+          ctx.globalAlpha = s.brightness;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, s.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else if (s.trail.length > 0) {
+          s.trail = [];
+        }
+      }
+
+      // 북극성 및 궤적 그리기
+      const pp = projectStar(polaris, siderealAngle, tiltDeg, w, h);
+      if (pp && pp.y < h * 0.88) {
+        if (showTrails) {
+          polaris.trail.push({ x: pp.x, y: pp.y });
+          if (polaris.trail.length > 80) polaris.trail.shift();
+          if (polaris.trail.length > 1) {
+            ctx.beginPath();
+            ctx.moveTo(polaris.trail[0].x, polaris.trail[0].y);
+            for (let i = 1; i < polaris.trail.length; i++) {
+              ctx.lineTo(polaris.trail[i].x, polaris.trail[i].y);
+            }
+            ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = polaris.color;
+        ctx.beginPath();
+        ctx.arc(pp.x, pp.y, polaris.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('북극성', pp.x + 7, pp.y + 4);
+      }
+
+      drawHorizon(w, h);
+      requestAnimationFrame(animate);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
